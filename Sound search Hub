@@ -1,0 +1,955 @@
+--[[
+    Nyx'z Hub
+    Lists every Sound in the game, lets you preview them and copy their IDs.
+    RightShift = show / hide
+]]
+
+local CONFIG = {
+	-- swap these for any rbxassetid://ID you like
+	ClickSound = "rbxasset://sounds/switch.wav",
+	StartSound = "rbxasset://sounds/electronicpingshort.wav",
+	ClickVolume = 0.5,
+	StartVolume = 0.7,
+}
+
+local cloneref = cloneref or function(x) return x end
+local function svc(name: string)
+	return cloneref(game:GetService(name))
+end
+
+local Players = svc("Players")
+local TweenService = svc("TweenService")
+local UserInputService = svc("UserInputService")
+local RunService = svc("RunService")
+local SoundService = svc("SoundService")
+local TextService = svc("TextService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- re-execution cleanup
+if getgenv then
+	for _, key in ipairs({ "NyxHubCleanup", "SoundHubCleanup" }) do
+		if getgenv()[key] then
+			pcall(getgenv()[key])
+		end
+	end
+end
+
+local connections = {}
+local function track(conn)
+	table.insert(connections, conn)
+	return conn
+end
+
+local THEME = {
+	bg = Color3.fromRGB(14, 14, 20),
+	panel = Color3.fromRGB(22, 22, 31),
+	row = Color3.fromRGB(30, 30, 42),
+	rowHover = Color3.fromRGB(40, 40, 58),
+	btn = Color3.fromRGB(56, 56, 80),
+	accent = Color3.fromRGB(130, 100, 255),
+	accent2 = Color3.fromRGB(70, 210, 255),
+	good = Color3.fromRGB(90, 220, 150),
+	bad = Color3.fromRGB(255, 90, 110),
+	text = Color3.fromRGB(238, 238, 248),
+	dim = Color3.fromRGB(135, 135, 160),
+}
+
+local function make(class: string, props: {[string]: any}, children: {Instance}?)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	if children then
+		for _, c in ipairs(children) do
+			c.Parent = inst
+		end
+	end
+	return inst
+end
+
+local function corner(r: number)
+	return make("UICorner", { CornerRadius = UDim.new(0, r) })
+end
+
+local function stroke(color: Color3, thickness: number, transparency: number?)
+	return make("UIStroke", {
+		Color = color,
+		Thickness = thickness,
+		Transparency = transparency or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	})
+end
+
+local function tween(inst: Instance, info: TweenInfo, goal: {[string]: any})
+	local t = TweenService:Create(inst, info, goal)
+	t:Play()
+	return t
+end
+
+local FAST = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local MED = TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local POP = TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+local function getGuiParent(): Instance
+	if gethui then
+		local ok, h = pcall(gethui)
+		if ok and h then return h end
+	end
+	local ok, cg = pcall(function() return svc("CoreGui") end)
+	if ok and cg then
+		local test = Instance.new("Folder")
+		local okParent = pcall(function() test.Parent = cg end)
+		test:Destroy()
+		if okParent then return cg end
+	end
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local gui = make("ScreenGui", {
+	Name = "NyxzHub",
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	IgnoreGuiInset = true,
+})
+if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
+gui.Parent = getGuiParent()
+
+----------------------------------------------------------------
+-- audio
+----------------------------------------------------------------
+local audioFolder = make("Folder", { Name = "NyxHubAudio", Parent = SoundService })
+
+local function uiSound(id: string, vol: number)
+	return make("Sound", { SoundId = id, Volume = vol, Parent = audioFolder })
+end
+
+local clickSnd = uiSound(CONFIG.ClickSound, CONFIG.ClickVolume)
+local startSnd = uiSound(CONFIG.StartSound, CONFIG.StartVolume)
+
+local function ping(snd: Sound)
+	pcall(function()
+		snd.TimePosition = 0
+		snd:Play()
+	end)
+end
+
+local preview = make("Sound", {
+	Name = "Preview",
+	Volume = 1,
+	Looped = false,
+	Parent = audioFolder,
+})
+
+local setclip = setclipboard or toclipboard or (Clipboard and Clipboard.set)
+
+local function onClick(btn: GuiButton, fn: () -> ())
+	track(btn.MouseButton1Click:Connect(function()
+		ping(clickSnd)
+		fn()
+	end))
+end
+
+local function hover(btn: GuiObject, normal: Color3, over: Color3)
+	track(btn.MouseEnter:Connect(function()
+		tween(btn, FAST, { BackgroundColor3 = over })
+	end))
+	track(btn.MouseLeave:Connect(function()
+		tween(btn, FAST, { BackgroundColor3 = normal })
+	end))
+end
+
+----------------------------------------------------------------
+-- window
+----------------------------------------------------------------
+local FULL_SIZE = UDim2.fromOffset(700, 300)
+local MIN_SIZE = UDim2.fromOffset(700, 44)
+
+local main = make("Frame", {
+	Name = "Main",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = FULL_SIZE,
+	BackgroundColor3 = THEME.bg,
+	BorderSizePixel = 0,
+	ClipsDescendants = true,
+	Parent = gui,
+}, { corner(14) })
+
+local mainStroke = stroke(THEME.accent, 1.5, 0.2)
+mainStroke.Parent = main
+
+make("UIGradient", {
+	Rotation = 90,
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 18, 32)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(12, 12, 18)),
+	}),
+	Parent = main,
+})
+
+local scale = make("UIScale", { Scale = 0.6, Parent = main })
+
+-- header
+local header = make("Frame", {
+	Name = "Header",
+	Size = UDim2.new(1, 0, 0, 44),
+	BackgroundColor3 = THEME.panel,
+	BorderSizePixel = 0,
+	Parent = main,
+})
+
+local accentBar = make("Frame", {
+	Name = "AccentBar",
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.fromScale(0, 1),
+	Size = UDim2.new(1, 0, 0, 2),
+	BackgroundColor3 = Color3.new(1, 1, 1),
+	BorderSizePixel = 0,
+	Parent = header,
+})
+local barGrad = make("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, THEME.accent),
+		ColorSequenceKeypoint.new(0.5, THEME.accent2),
+		ColorSequenceKeypoint.new(1, THEME.accent),
+	}),
+	Parent = accentBar,
+})
+
+local leftGroup = make("Frame", {
+	Size = UDim2.new(0, 0, 1, 0),
+	AutomaticSize = Enum.AutomaticSize.X,
+	Position = UDim2.fromOffset(12, 0),
+	BackgroundTransparency = 1,
+	Parent = header,
+}, {
+	make("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+		Padding = UDim.new(0, 10),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+})
+
+local icon = make("TextLabel", {
+	LayoutOrder = 1,
+	Size = UDim2.fromOffset(28, 28),
+	BackgroundColor3 = THEME.accent,
+	Text = "♪",
+	TextColor3 = Color3.new(1, 1, 1),
+	TextSize = 18,
+	Font = Enum.Font.GothamBold,
+	Parent = leftGroup,
+}, {
+	corner(8),
+	make("UIGradient", {
+		Rotation = 45,
+		Color = ColorSequence.new(THEME.accent, THEME.accent2),
+	}),
+})
+
+-- animated title letters
+local TITLE = "Nyx'z Hub"
+local TITLE_SIZE = 22
+local titleHolder = make("Frame", {
+	LayoutOrder = 2,
+	Size = UDim2.new(0, 0, 0, 32),
+	AutomaticSize = Enum.AutomaticSize.X,
+	BackgroundTransparency = 1,
+	Parent = leftGroup,
+}, {
+	make("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+})
+
+local letters = {}
+for i = 1, #TITLE do
+	local ch = string.sub(TITLE, i, i)
+	local w = 7
+	if ch ~= " " then
+		local ok, size = pcall(function()
+			return TextService:GetTextSize(ch, TITLE_SIZE, Enum.Font.GothamBlack, Vector2.new(500, 500))
+		end)
+		w = ok and (size.X + 1) or 14
+	end
+	local holder = make("Frame", {
+		LayoutOrder = i,
+		Size = UDim2.fromOffset(w, 32),
+		BackgroundTransparency = 1,
+		Parent = titleHolder,
+	})
+	local lbl = make("TextLabel", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = ch,
+		TextColor3 = THEME.text,
+		TextTransparency = 1,
+		TextSize = TITLE_SIZE,
+		Font = Enum.Font.GothamBlack,
+		Parent = holder,
+	})
+	table.insert(letters, lbl)
+end
+
+local countPill = make("TextLabel", {
+	LayoutOrder = 3,
+	Size = UDim2.fromOffset(0, 20),
+	AutomaticSize = Enum.AutomaticSize.X,
+	BackgroundColor3 = THEME.row,
+	Text = "Scanning...",
+	TextColor3 = THEME.dim,
+	TextSize = 12,
+	Font = Enum.Font.GothamMedium,
+	Parent = leftGroup,
+}, {
+	corner(10),
+	make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }),
+})
+
+local function headerButton(text: string, xFromRight: number, color: Color3)
+	local b = make("TextButton", {
+		Size = UDim2.fromOffset(28, 28),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -xFromRight, 0.5, 0),
+		BackgroundColor3 = THEME.row,
+		Text = text,
+		TextColor3 = THEME.text,
+		TextSize = 16,
+		Font = Enum.Font.GothamBold,
+		AutoButtonColor = false,
+		Parent = header,
+	}, { corner(8) })
+	hover(b, THEME.row, color)
+	return b
+end
+
+local closeBtn = headerButton("×", 12, THEME.bad)
+local minBtn = headerButton("–", 46, THEME.accent)
+
+-- body
+local body = make("Frame", {
+	Name = "Body",
+	Position = UDim2.fromOffset(0, 44),
+	Size = UDim2.new(1, 0, 1, -44),
+	BackgroundTransparency = 1,
+	Parent = main,
+})
+
+----------------------------------------------------------------
+-- left panel
+----------------------------------------------------------------
+local left = make("Frame", {
+	Position = UDim2.fromOffset(12, 12),
+	Size = UDim2.new(0, 220, 1, -24),
+	BackgroundTransparency = 1,
+	Parent = body,
+})
+
+local searchHolder = make("Frame", {
+	Size = UDim2.new(1, 0, 0, 34),
+	BackgroundColor3 = THEME.panel,
+	BorderSizePixel = 0,
+	Parent = left,
+}, { corner(9) })
+local searchStroke = stroke(THEME.row, 1.5)
+searchStroke.Parent = searchHolder
+
+local searchBox = make("TextBox", {
+	Size = UDim2.new(1, -20, 1, 0),
+	Position = UDim2.fromOffset(10, 0),
+	BackgroundTransparency = 1,
+	PlaceholderText = "Search name or ID...",
+	PlaceholderColor3 = THEME.dim,
+	Text = "",
+	TextColor3 = THEME.text,
+	TextSize = 14,
+	Font = Enum.Font.Gotham,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ClearTextOnFocus = false,
+	Parent = searchHolder,
+})
+track(searchBox.Focused:Connect(function()
+	tween(searchStroke, FAST, { Color = THEME.accent })
+end))
+track(searchBox.FocusLost:Connect(function()
+	tween(searchStroke, FAST, { Color = THEME.row })
+end))
+
+-- now playing card
+local card = make("Frame", {
+	Position = UDim2.fromOffset(0, 44),
+	Size = UDim2.new(1, 0, 0, 128),
+	BackgroundColor3 = THEME.panel,
+	BorderSizePixel = 0,
+	Parent = left,
+}, { corner(10) })
+
+make("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 12),
+	Position = UDim2.fromOffset(12, 9),
+	BackgroundTransparency = 1,
+	Text = "NOW PLAYING",
+	TextColor3 = THEME.accent2,
+	TextSize = 11,
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Parent = card,
+})
+
+local nowName = make("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 32),
+	Position = UDim2.fromOffset(12, 24),
+	BackgroundTransparency = 1,
+	Text = "Nothing playing",
+	TextColor3 = THEME.text,
+	TextSize = 14,
+	Font = Enum.Font.GothamMedium,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextYAlignment = Enum.TextYAlignment.Top,
+	TextWrapped = true,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Parent = card,
+})
+
+local eq = make("Frame", {
+	Position = UDim2.fromOffset(12, 58),
+	Size = UDim2.new(1, -24, 0, 28),
+	BackgroundTransparency = 1,
+	Parent = card,
+}, {
+	make("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		VerticalAlignment = Enum.VerticalAlignment.Bottom,
+		Padding = UDim.new(0, 5),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+})
+
+local bars = {}
+for i = 1, 14 do
+	local bar = make("Frame", {
+		LayoutOrder = i,
+		Size = UDim2.fromOffset(9, 3),
+		BackgroundColor3 = THEME.accent2,
+		BorderSizePixel = 0,
+		Parent = eq,
+	}, { corner(3) })
+	table.insert(bars, bar)
+end
+
+local progressBack = make("Frame", {
+	Size = UDim2.new(1, -24, 0, 6),
+	Position = UDim2.fromOffset(12, 94),
+	BackgroundColor3 = THEME.row,
+	BorderSizePixel = 0,
+	Parent = card,
+}, { corner(3) })
+
+local progressFill = make("Frame", {
+	Size = UDim2.fromScale(0, 1),
+	BackgroundColor3 = THEME.accent,
+	BorderSizePixel = 0,
+	Parent = progressBack,
+}, {
+	corner(3),
+	make("UIGradient", { Color = ColorSequence.new(THEME.accent, THEME.accent2) }),
+})
+
+local timeLabel = make("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 14),
+	Position = UDim2.fromOffset(12, 106),
+	BackgroundTransparency = 1,
+	Text = "0:00 / 0:00",
+	TextColor3 = THEME.dim,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Parent = card,
+})
+
+local function leftButton(text: string, x: number, w: number)
+	local b = make("TextButton", {
+		Position = UDim2.fromOffset(x, 182),
+		Size = UDim2.fromOffset(w, 28),
+		BackgroundColor3 = THEME.btn,
+		Text = text,
+		TextColor3 = THEME.text,
+		TextSize = 13,
+		Font = Enum.Font.GothamMedium,
+		AutoButtonColor = false,
+		Parent = left,
+	}, { corner(8) })
+	hover(b, THEME.btn, THEME.accent)
+	return b
+end
+
+local stopBtn = leftButton("Stop", 0, 105)
+local rescanBtn = leftButton("Rescan", 115, 105)
+
+make("TextLabel", {
+	Position = UDim2.fromOffset(0, 218),
+	Size = UDim2.new(1, 0, 0, 14),
+	BackgroundTransparency = 1,
+	Text = "RightShift: show / hide",
+	TextColor3 = THEME.dim,
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	Parent = left,
+})
+
+----------------------------------------------------------------
+-- right panel (list)
+----------------------------------------------------------------
+local list = make("ScrollingFrame", {
+	Name = "List",
+	Position = UDim2.fromOffset(244, 12),
+	Size = UDim2.new(1, -256, 1, -24),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 4,
+	ScrollBarImageColor3 = THEME.accent,
+	CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	Parent = body,
+}, {
+	make("UIListLayout", {
+		Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+	make("UIPadding", { PaddingRight = UDim.new(0, 8) }),
+})
+
+local emptyLabel = make("TextLabel", {
+	Position = UDim2.fromOffset(244, 90),
+	Size = UDim2.new(1, -256, 0, 40),
+	BackgroundTransparency = 1,
+	Text = "",
+	TextColor3 = THEME.dim,
+	TextSize = 14,
+	Font = Enum.Font.Gotham,
+	Visible = false,
+	Parent = body,
+})
+
+-- toast
+local toast = make("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, 40),
+	Size = UDim2.fromOffset(230, 30),
+	BackgroundColor3 = THEME.good,
+	Text = "",
+	TextColor3 = Color3.fromRGB(10, 20, 15),
+	TextSize = 13,
+	Font = Enum.Font.GothamBold,
+	ZIndex = 20,
+	Parent = main,
+}, { corner(9) })
+
+local toastToken = 0
+local function showToast(msg: string, color: Color3?)
+	toastToken += 1
+	local my = toastToken
+	toast.Text = msg
+	toast.BackgroundColor3 = color or THEME.good
+	tween(toast, POP, { Position = UDim2.new(0.5, 0, 1, -14) })
+	task.delay(1.6, function()
+		if my == toastToken then
+			tween(toast, MED, { Position = UDim2.new(0.5, 0, 1, 40) })
+		end
+	end)
+end
+
+----------------------------------------------------------------
+-- playback
+----------------------------------------------------------------
+local entries = {}
+local rows = {}
+local currentEntry = nil
+local scanning = false
+
+local function fmtTime(s: number): string
+	s = math.max(0, math.floor(s))
+	return string.format("%d:%02d", math.floor(s / 60), s % 60)
+end
+
+local function setPlayingUI(entry)
+	for _, r in ipairs(rows) do
+		local playing = (entry ~= nil and r.entry == entry)
+		r.playBtn.Text = playing and "Stop" or "Play"
+		tween(r.playBtn, FAST, { BackgroundColor3 = playing and THEME.bad or THEME.accent })
+		tween(r.stroke, FAST, { Transparency = playing and 0.2 or 1 })
+		tween(r.mark, FAST, { BackgroundTransparency = playing and 0 or 1 })
+	end
+	if entry then
+		nowName.Text = entry.name .. "\nID " .. entry.id
+	else
+		nowName.Text = "Nothing playing"
+		timeLabel.Text = "0:00 / 0:00"
+		tween(progressFill, FAST, { Size = UDim2.fromScale(0, 1) })
+	end
+end
+
+local function stopPreview()
+	pcall(function() preview:Stop() end)
+	currentEntry = nil
+	setPlayingUI(nil)
+end
+
+local function playEntry(entry)
+	if currentEntry == entry then
+		stopPreview()
+		return
+	end
+	pcall(function() preview:Stop() end)
+	preview.SoundId = entry.raw
+	currentEntry = entry
+	setPlayingUI(entry)
+	local ok = pcall(function() preview:Play() end)
+	if not ok then
+		showToast("Could not play this sound", THEME.bad)
+		stopPreview()
+	end
+end
+
+local function copyId(entry)
+	if setclip then
+		local ok = pcall(setclip, entry.id)
+		if ok then
+			showToast("Copied ID: " .. entry.id)
+			return
+		end
+	end
+	showToast("Clipboard not supported", THEME.bad)
+end
+
+track(preview.Ended:Connect(function()
+	if currentEntry then
+		currentEntry = nil
+		setPlayingUI(nil)
+	end
+end))
+
+----------------------------------------------------------------
+-- rows
+----------------------------------------------------------------
+local function rowButton(parent: Instance, text: string, xOffset: number, color: Color3)
+	return make("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -xOffset, 0.5, 0),
+		Size = UDim2.fromOffset(54, 26),
+		BackgroundColor3 = color,
+		Text = text,
+		TextColor3 = Color3.new(1, 1, 1),
+		TextSize = 13,
+		Font = Enum.Font.GothamBold,
+		AutoButtonColor = false,
+		Parent = parent,
+	}, { corner(7) })
+end
+
+local function buildRow(entry, index: number)
+	local row = make("Frame", {
+		Name = "Row",
+		Size = UDim2.new(1, 0, 0, 46),
+		BackgroundColor3 = THEME.row,
+		BorderSizePixel = 0,
+		LayoutOrder = index,
+		Parent = list,
+	}, { corner(9) })
+
+	local rowStroke = stroke(THEME.accent, 1.5, 1)
+	rowStroke.Parent = row
+
+	local mark = make("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(3, 26),
+		BackgroundColor3 = THEME.accent2,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = row,
+	}, { corner(2) })
+
+	make("TextLabel", {
+		Size = UDim2.new(1, -140, 0, 18),
+		Position = UDim2.fromOffset(14, 6),
+		BackgroundTransparency = 1,
+		Text = entry.name,
+		TextColor3 = THEME.text,
+		TextSize = 14,
+		Font = Enum.Font.GothamMedium,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = row,
+	})
+
+	make("TextLabel", {
+		Size = UDim2.new(1, -140, 0, 14),
+		Position = UDim2.fromOffset(14, 25),
+		BackgroundTransparency = 1,
+		Text = "ID: " .. entry.id .. "   •   x" .. entry.count,
+		TextColor3 = THEME.dim,
+		TextSize = 12,
+		Font = Enum.Font.Gotham,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = row,
+	})
+
+	local copyBtn = rowButton(row, "Copy", 10, THEME.btn)
+	local playBtn = rowButton(row, "Play", 70, THEME.accent)
+
+	hover(row, THEME.row, THEME.rowHover)
+	hover(copyBtn, THEME.btn, THEME.good)
+
+	onClick(copyBtn, function() copyId(entry) end)
+	onClick(playBtn, function() playEntry(entry) end)
+
+	if index <= 20 then
+		row.BackgroundTransparency = 1
+		task.delay(index * 0.025, function()
+			if row.Parent then
+				tween(row, MED, { BackgroundTransparency = 0 })
+			end
+		end)
+	end
+
+	return { frame = row, entry = entry, playBtn = playBtn, stroke = rowStroke, mark = mark }
+end
+
+local function applyFilter()
+	local q = string.lower(searchBox.Text or "")
+	local visible = 0
+	for _, r in ipairs(rows) do
+		local show = q == ""
+			or string.find(string.lower(r.entry.name), q, 1, true) ~= nil
+			or string.find(r.entry.id, q, 1, true) ~= nil
+		r.frame.Visible = show
+		if show then visible += 1 end
+	end
+	emptyLabel.Visible = visible == 0
+	emptyLabel.Text = (#rows == 0) and "No sounds found in this game." or "No results."
+	countPill.Text = visible .. " / " .. #rows .. " sounds"
+end
+
+track(searchBox:GetPropertyChangedSignal("Text"):Connect(applyFilter))
+
+----------------------------------------------------------------
+-- scan
+----------------------------------------------------------------
+local function collect()
+	local found, order = {}, {}
+	local processed = 0
+
+	local function consider(inst: Instance)
+		if inst:IsA("Sound") and not inst:IsDescendantOf(audioFolder) and not inst:IsDescendantOf(gui) then
+			local raw = inst.SoundId
+			local id = raw and string.match(raw, "%d+")
+			if id and id ~= "0" then
+				local e = found[id]
+				if not e then
+					e = { id = id, raw = raw, name = inst.Name, count = 0 }
+					found[id] = e
+					table.insert(order, e)
+				end
+				e.count += 1
+			end
+		end
+	end
+
+	local ok, descendants = pcall(function() return game:GetDescendants() end)
+	if ok then
+		for _, inst in ipairs(descendants) do
+			pcall(consider, inst)
+			processed += 1
+			if processed % 600 == 0 then
+				task.wait()
+			end
+		end
+	end
+
+	if getnilinstances then
+		local okNil, nilInsts = pcall(getnilinstances)
+		if okNil and nilInsts then
+			for _, inst in ipairs(nilInsts) do
+				pcall(consider, inst)
+			end
+		end
+	end
+
+	table.sort(order, function(a, b)
+		return string.lower(a.name) < string.lower(b.name)
+	end)
+	return order
+end
+
+local function rescan()
+	if scanning then return end
+	scanning = true
+	stopPreview()
+	countPill.Text = "Scanning..."
+	rescanBtn.Text = "Scanning..."
+
+	for _, r in ipairs(rows) do
+		r.frame:Destroy()
+	end
+	rows = {}
+
+	task.spawn(function()
+		entries = collect()
+		for i, entry in ipairs(entries) do
+			table.insert(rows, buildRow(entry, i))
+			if i % 40 == 0 then
+				task.wait()
+			end
+		end
+		applyFilter()
+		rescanBtn.Text = "Rescan"
+		scanning = false
+		showToast("Found " .. #entries .. " sounds")
+	end)
+end
+
+onClick(stopBtn, stopPreview)
+onClick(rescanBtn, rescan)
+
+----------------------------------------------------------------
+-- window behavior
+----------------------------------------------------------------
+local minimized = false
+onClick(minBtn, function()
+	minimized = not minimized
+	if minimized then
+		body.Visible = false
+		tween(main, MED, { Size = MIN_SIZE })
+	else
+		tween(main, MED, { Size = FULL_SIZE })
+		task.delay(0.15, function()
+			if not minimized then body.Visible = true end
+		end)
+	end
+end)
+
+do
+	local dragging, dragStart, startPos = false, nil, nil
+	track(header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = main.Position
+		end
+	end))
+	track(UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			local d = input.Position - dragStart
+			main.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + d.X,
+				startPos.Y.Scale, startPos.Y.Offset + d.Y
+			)
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
+end
+
+local hidden = false
+track(UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if input.KeyCode == Enum.KeyCode.RightShift then
+		ping(clickSnd)
+		hidden = not hidden
+		if hidden then
+			tween(scale, FAST, { Scale = 0.6 })
+			task.delay(0.15, function()
+				if hidden then main.Visible = false end
+			end)
+		else
+			main.Visible = true
+			tween(scale, POP, { Scale = 1 })
+		end
+	end
+end))
+
+----------------------------------------------------------------
+-- animation loops
+----------------------------------------------------------------
+local startClock = os.clock()
+
+local function easeOutBack(x: number): number
+	local c1, c3 = 1.70158, 2.70158
+	return 1 + c3 * (x - 1) ^ 3 + c1 * (x - 1) ^ 2
+end
+
+track(RunService.RenderStepped:Connect(function()
+	local t = os.clock() - startClock
+
+	-- animated title letters: drop-in, then bob + color wave
+	for i, lbl in ipairs(letters) do
+		local appear = math.clamp((t - i * 0.06) / 0.5, 0, 1)
+		local e = easeOutBack(appear)
+		local bob = math.sin(t * 3 + i * 0.65) * 2.5
+		lbl.Position = UDim2.fromOffset(0, (1 - e) * -22 + bob * appear)
+		lbl.TextTransparency = 1 - math.min(appear * 2, 1)
+		local wave = (math.sin(t * 2.2 + i * 0.55) + 1) / 2
+		lbl.TextColor3 = THEME.accent:Lerp(THEME.accent2, wave)
+	end
+
+	-- top bar + border glow
+	barGrad.Offset = Vector2.new(math.sin(t * 0.8) * 0.5, 0)
+	mainStroke.Color = THEME.accent:Lerp(THEME.accent2, (math.sin(t * 1.2) + 1) / 2)
+	icon.Rotation = math.sin(t * 2) * 6
+end))
+
+track(RunService.Heartbeat:Connect(function()
+	local t = os.clock()
+	local playing = currentEntry ~= nil and preview.IsPlaying
+
+	for i, bar in ipairs(bars) do
+		local target = 3
+		if playing then
+			target = 4 + (math.sin(t * 9 + i * 1.4) * 0.5 + 0.5) * 22
+		end
+		local cur = bar.Size.Y.Offset
+		bar.Size = UDim2.fromOffset(9, cur + (target - cur) * 0.35)
+	end
+
+	if playing and preview.TimeLength > 0 then
+		progressFill.Size = UDim2.fromScale(math.clamp(preview.TimePosition / preview.TimeLength, 0, 1), 1)
+		timeLabel.Text = fmtTime(preview.TimePosition) .. " / " .. fmtTime(preview.TimeLength)
+	end
+end))
+
+----------------------------------------------------------------
+-- cleanup + start
+----------------------------------------------------------------
+local function cleanup()
+	pcall(function() preview:Stop() end)
+	for _, conn in ipairs(connections) do
+		pcall(function() conn:Disconnect() end)
+	end
+	connections = {}
+	pcall(function() audioFolder:Destroy() end)
+	pcall(function() gui:Destroy() end)
+end
+
+if getgenv then
+	getgenv().NyxHubCleanup = cleanup
+end
+
+onClick(closeBtn, function()
+	tween(scale, FAST, { Scale = 0.6 })
+	task.delay(0.16, cleanup)
+end)
+
+ping(startSnd)
+tween(scale, POP, { Scale = 1 })
+rescan()
